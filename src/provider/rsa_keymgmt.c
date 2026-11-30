@@ -1826,12 +1826,12 @@ static int ibmca_keymgmt_rsa_get_params(void *vkey, OSSL_PARAM params[])
 out:
     BN_free(n);
     BN_free(e);
-    BN_free(d);
-    BN_free(p);
-    BN_free(q);
-    BN_free(dp);
-    BN_free(dq);
-    BN_free(qinv);
+    BN_clear_free(d);
+    BN_clear_free(p);
+    BN_clear_free(q);
+    BN_clear_free(dp);
+    BN_clear_free(dq);
+    BN_clear_free(qinv);
 
     return rc;
 }
@@ -2102,17 +2102,17 @@ error:
     if (e != NULL)
         BN_free(e);
     if (d != NULL)
-        BN_free(d);
+        BN_clear_free(d);
     if (p != NULL)
-        BN_free(p);
+        BN_clear_free(p);
     if (q != NULL)
-        BN_free(q);
+        BN_clear_free(q);
     if (dp != NULL)
-        BN_free(dp);
+        BN_clear_free(dp);
     if (dq != NULL)
-        BN_free(dq);
+        BN_clear_free(dq);
     if (qinv != NULL)
-        BN_free(qinv);
+        BN_clear_free(qinv);
 
     return rc;
 }
@@ -2262,13 +2262,13 @@ int ibmca_keymgmt_rsa_import(void *vkey, int selection,
 out:
     BN_free(n);
     BN_free(e);
-    BN_free(d);
+    BN_clear_free(d);
     BN_clear_free(d_derived);
-    BN_free(p);
-    BN_free(q);
-    BN_free(dp);
-    BN_free(dq);
-    BN_free(qinv);
+    BN_clear_free(p);
+    BN_clear_free(q);
+    BN_clear_free(dp);
+    BN_clear_free(dq);
+    BN_clear_free(qinv);
 
     return rc;
 }
