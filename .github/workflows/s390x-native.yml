@@ -1,0 +1,184 @@
+# Native s390x workflow
+#
+# Builds and tests openssl-ibmca on GitHub-hosted native s390x runners.
+# No cross-compilation and no QEMU emulation are involved, so both the ibmca
+# engine and the ibmca provider are built and tested against the real CPACF
+# instructions (including KMF/KMO used by AES-CFB/OFB).
+#
+# Job "distro":  uses the OpenSSL and libica packages shipped by the distro
+#                to cover a range of OpenSSL versions:
+#   ubuntu-24.04-s390x (noble) -> OpenSSL 3.0.x
+#   ubuntu-26.04-s390x         -> OpenSSL 3.5+ (whatever the distro ships)
+#
+# Job "master": builds OpenSSL and libica from their master branches and
+#               tests openssl-ibmca against them.
+
+name: Native s390x
+
+on:
+  pull_request:
+  push:
+    branches: [ master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Only cancel superseded pull request runs, never runs for master
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # ---------------------------------------------------------------------- #
+  # Distro-provided OpenSSL and libica                                      #
+  # ---------------------------------------------------------------------- #
+  distro:
+    name: ${{ matrix.runner }} (distro OpenSSL and libica)
+    if: github.repository == 'opencryptoki/openssl-ibmca'
+    runs-on: ${{ matrix.runner }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - ubuntu-24.04-s390x
+          - ubuntu-26.04-s390x
+
+    steps:
+      - name: Checkout openssl-ibmca
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            openssl \
+            libssl-dev \
+            libica4 \
+            libica-dev \
+            libica-utils \
+            autoconf \
+            automake \
+            libtool \
+            pkg-config \
+            perl \
+            make \
+            gcc \
+            libc6-dev
+
+      - name: Show versions and CPU features
+        run: |
+          openssl version -a
+          icainfo || true
+
+      - name: Bootstrap
+        run: ./bootstrap.sh
+
+      # The engine is built automatically if <openssl/engine.h> is available.
+      - name: Configure
+        run: ./configure --enable-provider
+
+      - name: Build
+        run: make -j$(nproc) V=0
+
+      - name: Run make check
+        run: make check V=1
+
+      - name: Print test logs
+        if: always()
+        run: cat test/engine/test-suite.log test/provider/test-suite.log 2>/dev/null || true
+
+  # ---------------------------------------------------------------------- #
+  # OpenSSL master + libica master                                          #
+  # ---------------------------------------------------------------------- #
+  master:
+    name: OpenSSL master + libica master (ubuntu-26.04-s390x)
+    if: github.repository == 'opencryptoki/openssl-ibmca'
+    runs-on: ubuntu-26.04-s390x
+
+    env:
+      OPENSSL_SRC: ${{ github.workspace }}/openssl-src
+      LIBICA_SRC:  ${{ github.workspace }}/libica-src
+      # Private install prefix for the master builds of OpenSSL and libica
+      PREFIX:      ${{ github.workspace }}/install
+
+    steps:
+      - name: Checkout openssl-ibmca
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install build tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            git \
+            ca-certificates \
+            autoconf \
+            automake \
+            libtool \
+            pkg-config \
+            perl \
+            make \
+            gcc \
+            libc6-dev
+
+      # Make the master builds visible to the build and to the tests, which
+      # call 'openssl' by bare name and dlopen() libica at run time.
+      - name: Set up environment
+        run: |
+          echo "${PREFIX}/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=${PREFIX}/lib" >> "$GITHUB_ENV"
+
+      # ------------------------------ OpenSSL ------------------------------ #
+      - name: Clone OpenSSL
+        run: git clone --depth 1 https://github.com/openssl/openssl.git "$OPENSSL_SRC"
+
+      - name: Build and install OpenSSL
+        working-directory: ${{ env.OPENSSL_SRC }}
+        run: |
+          ./config --prefix="$PREFIX" --libdir=lib no-tests -w
+          make -j$(nproc) -s
+          make install_sw
+
+      # ------------------------------- libica ------------------------------ #
+      - name: Clone libica
+        run: git clone --depth 1 https://github.com/opencryptoki/libica.git "$LIBICA_SRC"
+
+      - name: Build and install libica
+        working-directory: ${{ env.LIBICA_SRC }}
+        run: |
+          ./bootstrap.sh
+          ./configure \
+            --prefix="$PREFIX" \
+            CPPFLAGS="-I${PREFIX}/include" \
+            LDFLAGS="-L${PREFIX}/lib"
+          make -j$(nproc) V=0
+          make install
+
+      - name: Show versions and CPU features
+        run: |
+          openssl version -a
+          icainfo || true
+
+      # --------------------------- openssl-ibmca --------------------------- #
+      - name: Bootstrap openssl-ibmca
+        run: ./bootstrap.sh
+
+      # The engine is built automatically if <openssl/engine.h> is available
+      # in the OpenSSL master build.
+      - name: Configure openssl-ibmca
+        run: |
+          ./configure \
+            --enable-provider \
+            CPPFLAGS="-I${PREFIX}/include" \
+            LDFLAGS="-L${PREFIX}/lib"
+
+      - name: Build openssl-ibmca
+        run: make -j$(nproc) V=0
+
+      - name: Run make check
+        run: make check V=1
+
+      - name: Print test logs
+        if: always()
+        run: cat test/engine/test-suite.log test/provider/test-suite.log 2>/dev/null || true
